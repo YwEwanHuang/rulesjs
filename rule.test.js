@@ -94,29 +94,44 @@ test("preserves strategy names, order, manual Claude selection and both fallback
     name: claude, type: "select", "empty-fallback": "REJECT",
     proxies: ["日本节点", "Gemini Gateway", "新加坡节点", "🇯🇵 Tokyo", "[sgp02]", "Japan 03"]
   });
-  for (const [name, url] of [[ai, "https://api.openai.com/v1/models"], [oneDrive, "https://api.onedrive.com/v1.0/drive"]]) {
+  for (const [name, url, status, interval] of [
+    [ai, "https://chatgpt.com/", "200", 60],
+    [oneDrive, "https://api.onedrive.com/v1.0/drive", "401", 300]
+  ]) {
     const fallback = group(result, name);
     assert.equal(fallback.type, "fallback");
-    assert.deepEqual(fallback.proxies, name === ai ? group(result, claude).proxies :
+    assert.deepEqual(fallback.proxies, name === ai ? ["美国节点", ...group(result, claude).proxies] :
       [...group(result, claude).proxies, "美国节点", "XSgProxy"]);
     assert.equal(fallback.url, url);
-    assert.equal(fallback["expected-status"], "401");
-    assert.equal(fallback.interval, 300);
+    assert.equal(fallback["expected-status"], status);
+    assert.equal(fallback.interval, interval);
     assert.equal(fallback.timeout, 5000);
     assert.equal(fallback.lazy, true);
   }
+});
+
+test("ChatGPT prefers Canada and keeps unreliable routes as last resorts only", () => {
+  const slow = ["IPv6 日本 C01 移动宽带优化", "新加坡 A07 联通优化"];
+  const names = [slow[0], "日本 C02", "加拿大 C01", slow[1], "香港", "新加坡 A08", "加拿大", "加拿大 C01"];
+  const result = run({ proxies: names.map(proxy), rules: ["DOMAIN-SUFFIX,cloudflare.com,DIRECT", "MATCH,DIRECT"] });
+  assert.deepEqual(group(result, ai).proxies, ["加拿大", "加拿大 C01", "日本 C02", "新加坡 A08", ...slow]);
+  assert.deepEqual(group(result, claude).proxies, [slow[0], "日本 C02", slow[1], "新加坡 A08"]);
+  assert.deepEqual(group(run({ proxies: slow.map(proxy) }), ai).proxies, slow);
+  assert.equal(route(result, "challenges.cloudflare.com"), ai);
+  assert.equal(route(result, "test.challenges.cloudflare.com"), "DIRECT");
+  assert.deepEqual(run(result), result);
 });
 
 test("routes OpenAI, Codex WebSocket, Claude, Gemini, TikTok and academic hosts precisely", () => {
   const result = run(fixture());
   for (const [policy, hosts] of [
     [ai, ["chatgpt.com", "ws.chatgpt.com", "codex.openai.com", "api.openai.com", "auth.openai.com", "x.oaistatsig.com",
-      "cdn.openaimerge.com", "setup.workos.com", "x.oaiusercontent.com", "x.oaistatic.com", "x.openai.azure.com",
+      "challenges.cloudflare.com", "cdn.openaimerge.com", "setup.workos.com", "x.oaiusercontent.com", "x.oaistatic.com", "x.openai.azure.com",
       "gemini.google.com", "aistudio.google.com", "ai.google.dev", "generativelanguage.googleapis.com", "www.tiktok.com", "v.tiktokcdn-us.com"]],
     [claude, ["www.claude.ai", "api.anthropic.com", "statsig.anthropic.com", "platform.claude.com", "x.claudeusercontent.com"]],
     [manual, ["ieeexplore.ieee.org", "dl.acm.org", "www.sciencedirect.com", "link.springer.com", "researchgate.net", "www.nature.com"]],
     ["DIRECT", ["baidu.com", "gemini.example.cn", "codex.example.com", "not-openai.com", "openai.com.example.com",
-      "maps.googleapis.cn", "sentry.io", "intercom.io", "challenges.cloudflare.com", "statsigapi.net", "douyin.com"]]
+      "maps.googleapis.cn", "sentry.io", "intercom.io", "www.cloudflare.com", "statsigapi.net", "douyin.com"]]
   ]) {
     for (const host of hosts) assert.equal(route(result, host), policy, host);
   }
@@ -159,7 +174,7 @@ test("Claude process fallback leaves local and subscription-specific traffic alo
 
 test("UDP keeps the matched AI policy or rejects if it cannot carry UDP", () => {
   const result = run(fixture());
-  for (const [host, policy, process] of [["ws.chatgpt.com", ai], ["api.anthropic.com", claude], ["example.com", claude, "claude"]]) {
+  for (const [host, policy, process] of [["ws.chatgpt.com", ai], ["challenges.cloudflare.com", ai], ["api.anthropic.com", claude], ["example.com", claude, "claude"]]) {
     assert.equal(route(result, host, { network: "UDP", process }), policy);
     assert.equal(route(result, host, { network: "UDP", process, skipUdp: [policy] }), "REJECT");
   }
@@ -199,6 +214,8 @@ test("Provider-only and mixed groups reference providers via use without a DIREC
   assert.ok(!group(providerOnly, ai).filter.includes("`"), "AI provider filter must not have a catch-all");
   const aiFilter = new RegExp(group(providerOnly, ai).filter.replace(/^\(\?i\)/, ""), "i");
   assert.ok(aiFilter.test("JP01"));
+  assert.ok(aiFilter.test("加拿大 C01"));
+  assert.ok(aiFilter.test("美国 C02"));
   assert.ok(!aiFilter.test("US01"));
   assert.deepEqual(providerOnly["proxy-providers"], providers);
   const mixed = run({ proxies: [proxy("US01"), proxy("Japan"), proxy("Gemini")], "proxy-providers": providers });

@@ -7,6 +7,16 @@ const ONEDRIVE_GROUP = "☁️ OneDrive Fallback";
 const MANUAL_GROUP = "🔰 手动选择";
 const BUILTIN_POLICIES = ["DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS", "PASS-RULE"];
 const PREFERRED_NODE = /gemini|日本|新加坡|狮城|獅城|🇯🇵|🇸🇬|japan|singapore|tokyo|osaka|(?:^|[^a-z])(?:jp|jpn|sg|sgp)(?![a-z])/i;
+const CANADA_NODE = /加拿大|🇨🇦|canada/i;
+const AI_NODE = new RegExp(`${PREFERRED_NODE.source}|美国|${CANADA_NODE.source}`, "i");
+
+// Keep subscription order within each tier. Deprioritize only the two flaky routes.
+function aiPriority(name) {
+  if (name === "加拿大") return 0;
+  if (CANADA_NODE.test(name)) return 1;
+  if (/^(?:IPv6\s+日本\s+C01|新加坡\s+A07)(?:\s|$)/i.test(name)) return 3;
+  return 2;
+}
 
 function main(config) {
   config = config || {};
@@ -29,9 +39,12 @@ function main(config) {
     url: "https://api.onedrive.com/v1.0/drive",
     "expected-status": "401"
   });
-  ensureProxyGroup(config, AI_GROUP, preferred, providers, "REJECT", {
-    url: "https://api.openai.com/v1/models",
-    "expected-status": "401"
+  const aiNodes = nodes.filter(name => AI_NODE.test(name)).sort((a, b) => aiPriority(a) - aiPriority(b));
+  ensureProxyGroup(config, AI_GROUP, aiNodes, providers, "REJECT", {
+    // Probe the web origin directly. An API 401 can coexist with a broken web route.
+    url: "https://chatgpt.com/",
+    "expected-status": "200",
+    interval: 60
   });
   ensureProxyGroup(config, CLAUDE_GROUP, preferred.length ? preferred : nodes, providers, "REJECT");
 
@@ -109,8 +122,8 @@ function main(config) {
       "byteoversea.com", "ibytedtok.com", "musical.ly", "muscdn.com"
     ].map(domain => `DOMAIN-SUFFIX,${domain}`),
     // Use exact hosts for the documented CDN, sign-in and Gemini endpoints.
-    // Shared CAPTCHA, payment and telemetry hosts keep the subscription policy.
-    ...["cdn.openaimerge.com", "cdn.workos.com", "forwarder.workos.com", "frontend-apps-multi-region.workos.com",
+    // Keep the shared challenge host on the same exit without routing all of Cloudflare.
+    ...["challenges.cloudflare.com", "cdn.openaimerge.com", "cdn.workos.com", "forwarder.workos.com", "frontend-apps-multi-region.workos.com",
       "images.workoscdn.com", "setup.workos.com", "workos.imgix.net",
       "gemini.google.com", "aistudio.google.com", "generativelanguage.googleapis.com"
     ].map(domain => `DOMAIN,${domain}`)
@@ -177,12 +190,11 @@ function ensureProxyGroup(config, name, nodes, providers, emptyFallback, healthC
   if (providers.length) {
     group.use = providers;
     // Only the ChatGPT/Codex group excludes non-preferred provider nodes.
-    group.filter = `(?i)${PREFERRED_NODE.source}${name === AI_GROUP ? "" : "`.*"}`;
+    group.filter = name === AI_GROUP ? `(?i)${AI_NODE.source}` : `(?i)${PREFERRED_NODE.source}\`.*`;
     group["exclude-type"] = "Direct|Compatible|Pass|PassRule|Reject|RejectDrop|Rematch|Dns";
   }
   if (healthCheck) {
-    // Unauthenticated API requests should return 401, not a captive portal or a block page.
-    Object.assign(group, healthCheck, { interval: 300, timeout: 5000, lazy: true });
+    Object.assign(group, { interval: 300, timeout: 5000, lazy: true }, healthCheck);
   }
   upsertProxyGroup(config, group);
 }
