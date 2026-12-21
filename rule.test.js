@@ -32,6 +32,7 @@ function fixture() {
     rules: [
       "DOMAIN-KEYWORD,1drv,DIRECT",
       "DOMAIN-SUFFIX,storage.live.com,DIRECT",
+      "DOMAIN-SUFFIX,microsoftpersonalcontent.com,DIRECT",
       "PROCESS-NAME,OneDrive,DIRECT",
       `DOMAIN-SUFFIX,live.com,${microsoft}`,
       `DOMAIN-SUFFIX,login.microsoftonline.com,${microsoft}`,
@@ -143,13 +144,16 @@ test("routes OpenAI, Codex WebSocket, Claude, Gemini, TikTok and academic hosts 
 test("OneDrive overrides storage DIRECT conflicts but scopes shared sign-in to its process", () => {
   const result = run(fixture());
   for (const host of ["onedrive.live.com", "api.onedrive.com", "1drv.ms", "api.live.net", "apis.live.net",
-    "d.docs.live.net", "a.b.livefilestore.com", "x.files.1drv.com", "x.storage.live.com", "oneclient.sfx.ms"]) {
+    "my.microsoftpersonalcontent.com", "d.docs.live.net", "a.b.livefilestore.com", "x.files.1drv.com", "x.storage.live.com", "oneclient.sfx.ms"]) {
     assert.equal(route(result, host, { process: "OneDrive" }), oneDrive, host);
     assert.equal(route(result, host), oneDrive, host);
   }
   for (const host of ["login.live.com", "oauth.live.com"]) {
     assert.equal(route(result, host, { process: "ONEDRIVE.EXE" }), oneDrive);
     assert.equal(route(result, host, { process: "Outlook" }), microsoft);
+  }
+  for (const host of ["login.microsoftonline.com", "tenant.sharepoint.com"]) {
+    assert.equal(route(result, host, { process: "OneDrive" }), oneDrive);
   }
   assert.equal(route(result, "login.microsoftonline.com"), microsoft);
   assert.equal(route(result, "login.windows.net"), "DIRECT");

@@ -138,7 +138,7 @@ function main(config) {
 
   // Microsoft Learn: required URLs and ports for OneDrive consumer.
   [
-    "onedrive.com", "onedrive.live.com", "1drv.ms", "files.1drv.com", "storage.live.com",
+    "onedrive.com", "microsoftpersonalcontent.com", "onedrive.live.com", "1drv.ms", "files.1drv.com", "storage.live.com",
     "livefilestore.com", "docs.live.net", "storage.msn.com", "skydrive.live.com"
   ].forEach(domain => newRules.add(`DOMAIN-SUFFIX,${domain},${ONEDRIVE_GROUP}`));
   [
@@ -146,12 +146,12 @@ function main(config) {
     "oneclient.sfx.ms", "skydrive.wns.windows.com", "odc.officeapps.live.com"
   ].forEach(domain => newRules.add(`DOMAIN,${domain},${ONEDRIVE_GROUP}`));
 
-  // Consumer sign-in is shared with Outlook; Entra / SharePoint stay with the subscription.
+  // Limit shared sign-in and SharePoint routing to OneDrive.
   const oneDriveProcess = "PROCESS-NAME-REGEX,(?i)^onedrive(\\.exe)?$";
   const sharedOneDrive = anyOf([
-    ...["login.live.com", "oauth.live.com", "g.live.com", "p.sfx.ms", "spoprod-a.akamaihd.net"]
+    ...["login.microsoftonline.com", "login.live.com", "oauth.live.com", "g.live.com", "p.sfx.ms", "spoprod-a.akamaihd.net"]
       .map(domain => `DOMAIN,${domain}`),
-    "DOMAIN-SUFFIX,policies.live.net", "DOMAIN-SUFFIX,settings.live.net"
+    "DOMAIN-SUFFIX,sharepoint.com", "DOMAIN-SUFFIX,policies.live.net", "DOMAIN-SUFFIX,settings.live.net"
   ]);
   newRules.add(`AND,((${oneDriveProcess}),(${sharedOneDrive})),${ONEDRIVE_GROUP}`);
 
