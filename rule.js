@@ -1,21 +1,67 @@
 // Clash Verge extension script
 // Creates dedicated proxy groups and prepends service-specific rules.
 
-const AI_GROUP = "🤖 ChatGPT Codex";
+const AI_GROUP = "🤖 OpenAI · Codex";
 const CLAUDE_GROUP = "☁️ Anthropic Stable";
 const ONEDRIVE_GROUP = "☁️ OneDrive Fallback";
 const MANUAL_GROUP = "🔰 手动选择";
 const BUILTIN_POLICIES = ["DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS", "PASS-RULE"];
-const PREFERRED_NODE = /gemini|日本|新加坡|狮城|獅城|🇯🇵|🇸🇬|japan|singapore|tokyo|osaka|(?:^|[^a-z])(?:jp|jpn|sg|sgp)(?![a-z])/i;
+const PREFERRED_NODE = /gemini|日本|新加坡|狮城|獅城|美国|加拿大|🇯🇵|🇸🇬|japan|singapore|tokyo|osaka|(?:^|[^a-z])(?:jp|jpn|sg|sgp)(?![a-z])/i;
 const CANADA_NODE = /加拿大|🇨🇦|canada/i;
-const AI_NODE = new RegExp(`${PREFERRED_NODE.source}|美国|${CANADA_NODE.source}`, "i");
+const AI_NODE = new RegExp(`${PREFERRED_NODE.source}|${CANADA_NODE.source}`, "i");
 
-// Keep subscription order within each tier. Deprioritize only the two flaky routes.
+// Measured on 2026-12-21. Prefer completed keep-alive runs, then successful requests and latency.
+const AI_ORDER = [
+  "日本 C12 低延迟优化",
+  "日本 C03 联通优化路由",
+  "日本 C18 低延迟优化",
+  "日本 C14 移动优化路由",
+  "加拿大 C01",
+  "日本 C17 高带宽优化",
+  "日本 C04 IPV6双栈本地路由",
+  "加拿大 C07",
+  "新加坡 A04 移动优化",
+  "加拿大 C09",
+  "加拿大 C06",
+  "日本 C11 高带宽优化",
+  "加拿大 C05",
+  "日本 C15 联通优化路由",
+  "加拿大 C10",
+  "加拿大",
+  "加拿大 C02",
+  "日本 C10 IPV6双栈本地路由",
+  "日本 C02 移动优化路由",
+  "日本 C08 移动优化路由",
+  "日本 C09 联通优化路由",
+  "新加坡 A06 移动优化",
+  "日本 C05 高带宽优化",
+  "加拿大 C08",
+  "加拿大 C03",
+  "加拿大 C04",
+  "日本 C19 电信优化路由",
+  "IPv6 日本 C01 移动宽带优化",
+  "日本 C07 电信优化路由",
+  "日本 C01 电信优化路由",
+  "日本 C16 IPV6双栈本地路由",
+  "新加坡 A05 移动优化",
+  "日本 C06 低延迟优化",
+  "日本 C13 电信优化路由",
+  "新加坡 A03 电信优化",
+  "新加坡 A09 联通优化",
+  "新加坡 A02 电信优化",
+  "新加坡 A11 高带宽优化",
+  "新加坡 A08 联通优化",
+  "新加坡 A01 电信优化",
+  "新加坡 A13 高带宽优化",
+  "新加坡 A07 联通优化",
+  "新加坡 A12 高带宽优化",
+  "新加坡 A10 高带宽优化",
+  "日本 IPv6"
+];
 function aiPriority(name) {
-  if (name === "加拿大") return 0;
-  if (CANADA_NODE.test(name)) return 1;
-  if (/^(?:IPv6\s+日本\s+C01|新加坡\s+A07)(?:\s|$)/i.test(name)) return 3;
-  return 2;
+  const rank = AI_ORDER.indexOf(name);
+  if (rank >= 0) return rank;
+  return AI_ORDER.length + (/^美国\s+C01(?:\s|$)/i.test(name) ? 1 : 0);
 }
 
 function main(config) {
@@ -44,7 +90,8 @@ function main(config) {
     // Probe the web origin directly. An API 401 can coexist with a broken web route.
     url: "https://chatgpt.com/",
     "expected-status": "200",
-    interval: 60
+    interval: 120,
+    "max-failed-times": 2
   });
   ensureProxyGroup(config, CLAUDE_GROUP, preferred.length ? preferred : nodes, providers, "REJECT");
 

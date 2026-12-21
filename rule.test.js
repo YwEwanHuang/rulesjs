@@ -12,7 +12,7 @@ vm.createContext(context);
 vm.runInContext(source, context, { filename: "rule.js" });
 const { main } = context;
 
-const ai = "🤖 ChatGPT Codex";
+const ai = "🤖 OpenAI · Codex";
 const claude = "☁️ Anthropic Stable";
 const oneDrive = "☁️ OneDrive Fallback";
 const manual = "🔰 手动选择";
@@ -92,16 +92,16 @@ test("preserves strategy names, order, manual Claude selection and both fallback
   assert.deepEqual(result["proxy-groups"].map(item => item.name), [manual, ai, claude, microsoft, oneDrive]);
   assert.deepEqual(group(result, claude), {
     name: claude, type: "select", "empty-fallback": "REJECT",
-    proxies: ["日本节点", "Gemini Gateway", "新加坡节点", "🇯🇵 Tokyo", "[sgp02]", "Japan 03"]
+    proxies: ["美国节点", "日本节点", "Gemini Gateway", "新加坡节点", "🇯🇵 Tokyo", "[sgp02]", "Japan 03"]
   });
   for (const [name, url, status, interval] of [
-    [ai, "https://chatgpt.com/", "200", 60],
+    [ai, "https://chatgpt.com/", "200", 120],
     [oneDrive, "https://api.onedrive.com/v1.0/drive", "401", 300]
   ]) {
     const fallback = group(result, name);
     assert.equal(fallback.type, "fallback");
-    assert.deepEqual(fallback.proxies, name === ai ? ["美国节点", ...group(result, claude).proxies] :
-      [...group(result, claude).proxies, "美国节点", "XSgProxy"]);
+    assert.deepEqual(fallback.proxies, name === ai ? group(result, claude).proxies :
+      [...group(result, claude).proxies, "XSgProxy"]);
     assert.equal(fallback.url, url);
     assert.equal(fallback["expected-status"], status);
     assert.equal(fallback.interval, interval);
@@ -110,12 +110,14 @@ test("preserves strategy names, order, manual Claude selection and both fallback
   }
 });
 
-test("ChatGPT prefers Canada and keeps unreliable routes as last resorts only", () => {
+test("OpenAI ranks measured nodes first and preserves unmeasured fallback order", () => {
   const slow = ["IPv6 日本 C01 移动宽带优化", "新加坡 A07 联通优化"];
-  const names = [slow[0], "日本 C02", "加拿大 C01", slow[1], "香港", "新加坡 A08", "加拿大", "加拿大 C01"];
+  const first = "日本 C12 低延迟优化";
+  const names = [slow[0], first, "日本 C02", "加拿大 C01", slow[1], "香港", "新加坡 A08", "加拿大", "加拿大 C01"];
   const result = run({ proxies: names.map(proxy), rules: ["DOMAIN-SUFFIX,cloudflare.com,DIRECT", "MATCH,DIRECT"] });
-  assert.deepEqual(group(result, ai).proxies, ["加拿大", "加拿大 C01", "日本 C02", "新加坡 A08", ...slow]);
-  assert.deepEqual(group(result, claude).proxies, [slow[0], "日本 C02", slow[1], "新加坡 A08"]);
+  assert.deepEqual(group(result, ai).proxies, [first, "加拿大 C01", "加拿大", ...slow, "日本 C02", "新加坡 A08"]);
+  assert.deepEqual(group(result, claude).proxies, [slow[0], first, "日本 C02", "加拿大 C01", slow[1], "新加坡 A08", "加拿大"]);
+  assert.equal(group(result, ai)["max-failed-times"], 2);
   assert.deepEqual(group(run({ proxies: slow.map(proxy) }), ai).proxies, slow);
   assert.equal(route(result, "challenges.cloudflare.com"), ai);
   assert.equal(route(result, "test.challenges.cloudflare.com"), "DIRECT");
