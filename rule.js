@@ -7,61 +7,25 @@ const ONEDRIVE_GROUP = "☁️ OneDrive Fallback";
 const MANUAL_GROUP = "🔰 手动选择";
 const BUILTIN_POLICIES = ["DIRECT", "REJECT", "REJECT-DROP", "COMPATIBLE", "PASS", "PASS-RULE"];
 const PREFERRED_NODE = /gemini|日本|新加坡|狮城|獅城|美国|加拿大|🇯🇵|🇸🇬|japan|singapore|tokyo|osaka|(?:^|[^a-z])(?:jp|jpn|sg|sgp)(?![a-z])/i;
-const CANADA_NODE = /加拿大|🇨🇦|canada/i;
-const AI_NODE = new RegExp(`${PREFERRED_NODE.source}|${CANADA_NODE.source}`, "i");
-
-// Measured on 2026-12-21. Prefer completed keep-alive runs, then successful requests and latency.
-const AI_ORDER = [
-  "日本 C12 低延迟优化",
-  "日本 C03 联通优化路由",
-  "日本 C18 低延迟优化",
-  "日本 C14 移动优化路由",
-  "加拿大 C01",
-  "日本 C17 高带宽优化",
-  "日本 C04 IPV6双栈本地路由",
-  "加拿大 C07",
-  "新加坡 A04 移动优化",
-  "加拿大 C09",
-  "加拿大 C06",
-  "日本 C11 高带宽优化",
-  "加拿大 C05",
-  "日本 C15 联通优化路由",
-  "加拿大 C10",
-  "加拿大",
-  "加拿大 C02",
-  "日本 C10 IPV6双栈本地路由",
-  "日本 C02 移动优化路由",
-  "日本 C08 移动优化路由",
-  "日本 C09 联通优化路由",
-  "新加坡 A06 移动优化",
-  "日本 C05 高带宽优化",
-  "加拿大 C08",
-  "加拿大 C03",
-  "加拿大 C04",
-  "日本 C19 电信优化路由",
-  "IPv6 日本 C01 移动宽带优化",
-  "日本 C07 电信优化路由",
-  "日本 C01 电信优化路由",
-  "日本 C16 IPV6双栈本地路由",
-  "新加坡 A05 移动优化",
-  "日本 C06 低延迟优化",
-  "日本 C13 电信优化路由",
-  "新加坡 A03 电信优化",
-  "新加坡 A09 联通优化",
-  "新加坡 A02 电信优化",
-  "新加坡 A11 高带宽优化",
-  "新加坡 A08 联通优化",
-  "新加坡 A01 电信优化",
-  "新加坡 A13 高带宽优化",
-  "新加坡 A07 联通优化",
-  "新加坡 A12 高带宽优化",
-  "新加坡 A10 高带宽优化",
-  "日本 IPv6"
+// Match labels, not subscription-specific node names. Keep source order within a tier.
+const AI_TIERS = [
+  /chat[ -]?gpt|open[ -]?ai|(?:^|[^a-z])ai(?:[^a-z]|$)/i,
+  /加拿大|🇨🇦|canada|(?:^|[^a-z])(?:ca|can)(?:[^a-z]|$)/i,
+  /日本|东京|東京|大阪|🇯🇵|japan|tokyo|osaka|(?:^|[^a-z])(?:jp|jpn)(?:[^a-z]|$)/i,
+  /美国|美國|🇺🇸|united states|(?:^|[^a-z])(?:us|usa)(?:[^a-z]|$)/i,
+  /新加坡|狮城|獅城|🇸🇬|singapore|(?:^|[^a-z])(?:sg|sgp)(?:[^a-z]|$)/i,
+  /gemini/i
 ];
-function aiPriority(name) {
-  const rank = AI_ORDER.indexOf(name);
-  if (rank >= 0) return rank;
-  return AI_ORDER.length + (/^美国\s+C01(?:\s|$)/i.test(name) ? 1 : 0);
+const AI_EXCLUDE = /剩余流量|剩餘流量|套餐到期|订阅到期|訂閱到期|(?:不支持|不支援|禁用|禁止|不解锁|不解鎖|no[-_ ])\s*(?:openai|chatgpt|ai)|(?:openai|chatgpt|ai)\s*(?:不可用|禁用|禁止|不支持|失效|blocked)/i;
+
+function selectAiNodes(nodes) {
+  const tiers = AI_TIERS.map(() => []);
+  for (const name of nodes) {
+    if (AI_EXCLUDE.test(name)) continue;
+    const rank = AI_TIERS.findIndex(pattern => pattern.test(name));
+    if (rank >= 0) tiers[rank].push(name);
+  }
+  return tiers.flat();
 }
 
 function main(config) {
@@ -85,7 +49,7 @@ function main(config) {
     url: "https://api.onedrive.com/v1.0/drive",
     "expected-status": "401"
   });
-  const aiNodes = nodes.filter(name => AI_NODE.test(name)).sort((a, b) => aiPriority(a) - aiPriority(b));
+  const aiNodes = selectAiNodes(nodes);
   ensureProxyGroup(config, AI_GROUP, aiNodes, providers, "REJECT", {
     // Probe the web origin directly. An API 401 can coexist with a broken web route.
     url: "https://chatgpt.com/",
@@ -236,8 +200,13 @@ function ensureProxyGroup(config, name, nodes, providers, emptyFallback, healthC
   }
   if (providers.length) {
     group.use = providers;
-    // Only the ChatGPT/Codex group excludes non-preferred provider nodes.
-    group.filter = name === AI_GROUP ? `(?i)${AI_NODE.source}` : `(?i)${PREFERRED_NODE.source}\`.*`;
+    // Provider nodes are loaded by Mihomo and retain provider order.
+    if (name === AI_GROUP) {
+      group.filter = "(?i)" + AI_TIERS.map(pattern => pattern.source).join("|");
+      group["exclude-filter"] = "(?i)" + AI_EXCLUDE.source;
+    } else {
+      group.filter = `(?i)${PREFERRED_NODE.source}\`.*`;
+    }
     group["exclude-type"] = "Direct|Compatible|Pass|PassRule|Reject|RejectDrop|Rematch|Dns";
   }
   if (healthCheck) {

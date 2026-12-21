@@ -101,7 +101,7 @@ test("preserves strategy names, order, manual Claude selection and both fallback
   ]) {
     const fallback = group(result, name);
     assert.equal(fallback.type, "fallback");
-    assert.deepEqual(fallback.proxies, name === ai ? group(result, claude).proxies :
+    assert.deepEqual(fallback.proxies, name === ai ? ["日本节点", "🇯🇵 Tokyo", "Japan 03", "美国节点", "新加坡节点", "[sgp02]", "Gemini Gateway"] :
       [...group(result, claude).proxies, "XSgProxy"]);
     assert.equal(fallback.url, url);
     assert.equal(fallback["expected-status"], status);
@@ -111,18 +111,24 @@ test("preserves strategy names, order, manual Claude selection and both fallback
   }
 });
 
-test("OpenAI ranks measured nodes first and preserves unmeasured fallback order", () => {
-  const slow = ["IPv6 日本 C01 移动宽带优化", "新加坡 A07 联通优化"];
-  const first = "日本 C12 低延迟优化";
-  const names = [slow[0], first, "日本 C02", "加拿大 C01", slow[1], "香港", "新加坡 A08", "加拿大", "加拿大 C01"];
+test("OpenAI rebuilds priorities from labels after renames and removes stale choices", () => {
+  const names = ["新加坡 8", "美国 东部", "日本 改名", "加拿大 B", "香港 AI-2", "加拿大 B", "普通线路", "日本 不支持AI"];
   const result = run({ proxies: names.map(proxy), rules: ["DOMAIN-SUFFIX,cloudflare.com,DIRECT", "MATCH,DIRECT"] });
-  assert.deepEqual(group(result, ai).proxies, [first, "加拿大 C01", "加拿大", ...slow, "日本 C02", "新加坡 A08"]);
-  assert.deepEqual(group(result, claude).proxies, [slow[0], first, "日本 C02", "加拿大 C01", slow[1], "新加坡 A08", "加拿大"]);
+  assert.deepEqual(group(result, ai).proxies, ["香港 AI-2", "加拿大 B", "日本 改名", "美国 东部", "新加坡 8"]);
   assert.equal(group(result, ai)["max-failed-times"], 2);
-  assert.deepEqual(group(run({ proxies: slow.map(proxy) }), ai).proxies, slow);
+  assert.deepEqual(group(run({...result, proxies: ["JP99", "🇨🇦 新线路", "新加坡 新名称", "AI专用"].map(proxy)}), ai).proxies,
+    ["AI专用", "🇨🇦 新线路", "JP99", "新加坡 新名称"]);
   assert.equal(route(result, "challenges.cloudflare.com"), ai);
   assert.equal(route(result, "test.challenges.cloudflare.com"), "DIRECT");
   assert.deepEqual(run(result), result);
+});
+
+test("AI labels and country codes avoid incidental substrings and unavailable routes", () => {
+  const include = ["OpenAI", "ChatGPT专用", "ai01", "CA-9", "🇺🇸", "美國", "SG01", "Tokyo", "日本测试"];
+  const reject = ["Taiwan", "Australia", "Thailand", "Shanghai", "Russia", "Mail", "USeless", "AI不可用", "美国 不支持 ChatGPT", "加拿大 剩余流量"];
+  const result = run({proxies: [...include, ...reject].map(proxy)});
+  assert.deepEqual(group(result, ai).proxies.slice().sort(), include.slice().sort());
+  assert.deepEqual(group(run({proxies: reject.map(proxy)}), ai).proxies, ["REJECT"]);
 });
 
 test("routes OpenAI, Codex WebSocket, Claude, Gemini, TikTok and academic hosts precisely", () => {
@@ -222,10 +228,12 @@ test("Provider-only and mixed groups reference providers via use without a DIREC
   assert.ok(aiFilter.test("JP01"));
   assert.ok(aiFilter.test("加拿大 C01"));
   assert.ok(aiFilter.test("美国 C02"));
-  assert.ok(!aiFilter.test("US01"));
+  assert.ok(aiFilter.test("US01"));
+  assert.ok(aiFilter.test("香港 AI-1"));
+  assert.ok(!aiFilter.test("Taiwan"));
   assert.deepEqual(providerOnly["proxy-providers"], providers);
   const mixed = run({ proxies: [proxy("US01"), proxy("Japan"), proxy("Gemini")], "proxy-providers": providers });
-  assert.deepEqual(group(mixed, ai).proxies, ["Japan", "Gemini"]);
+  assert.deepEqual(group(mixed, ai).proxies, ["Japan", "US01", "Gemini"]);
   assert.deepEqual(group(mixed, ai).use, Object.keys(providers));
   assert.deepEqual(run(mixed), mixed);
 });
@@ -241,7 +249,7 @@ test("reapplying after a subscription update rebuilds groups, repairs stale refe
     }],
     rules: [...result.rules, "DOMAIN,old.example,missing-policy", "DOMAIN-REGEX,^x{1,2}\\.example$,missing-policy", "DOMAIN,global.example,GLOBAL"]
   });
-  assert.deepEqual(group(updated, ai).proxies, ["REJECT"]);
+  assert.deepEqual(group(updated, ai).proxies, ["new-US-01"]);
   for (const name of [claude, oneDrive]) assert.deepEqual(group(updated, name).proxies, ["new-US-01"]);
   assert.deepEqual(group(updated, manual).proxies, ["REJECT"]);
   assert.deepEqual(group(updated, "old-pool").use, []);
